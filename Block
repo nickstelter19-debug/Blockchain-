@@ -1,0 +1,126 @@
+import time, json, hashlib
+
+class Block:
+    def __init__(self, index, transactions, timestamp, previous_hash, nonce=0, hash_value=None):
+        self.index = index
+        self.transactions = transactions  # any list/dict payload you want
+        self.timestamp = timestamp
+        self.previous_hash = previous_hash
+        self.nonce = nonce
+        self.hash = hash_value
+
+    def compute_hash(self):
+        # Hash everything except the computed hash itself
+        block_dict = {
+            "index": self.index,
+            "transactions": self.transactions,
+            "timestamp": self.timestamp,
+            "previous_hash": self.previous_hash,
+            "nonce": self.nonce,
+        }
+        return hashlib.sha256(json.dumps(block_dict, sort_keys=True).encode()).hexdigest()
+
+class Blockchain:
+    def __init__(self, difficulty=4):
+        self.difficulty = difficulty
+        self.mempool = []      # unconfirmed "transactions"
+        self.chain = []
+        self._create_genesis()
+
+    def _create_genesis(self):
+        genesis = Block(0, [], time.time(), "0")
+        genesis.hash = genesis.compute_hash()  # no PoW for genesis (simplifies demo)
+        self.chain.append(genesis)
+
+    @property
+    def last_block(self):
+        return self.chain[-1]
+
+    def add_transaction(self, tx: dict):
+        """Add any dict-like payload as a 'transaction'."""
+        self.mempool.append(tx)
+
+    def _proof_of_work(self, block: Block):
+        """Toy PoW: find nonce so block hash starts with N zeros."""
+        prefix = "0" * self.difficulty
+        block.nonce = 0
+        computed = block.compute_hash()
+        while not computed.startswith(prefix):
+            block.nonce += 1
+            computed = block.compute_hash()
+        return computed
+
+    def add_block(self, block: Block, proof: str):
+        """Append a mined block if valid."""
+        if block.previous_hash != self.last_block.hash:
+            return False
+        if not self._is_valid_proof(block, proof):
+            return False
+        block.hash = proof
+        self.chain.append(block)
+        return True
+
+    def mine(self):
+        """Create a block from mempool and mine it."""
+        if not self.mempool:
+            return None  # nothing to mine
+        new_block = Block(
+            index=self.last_block.index + 1,
+            transactions=self.mempool,
+            timestamp=time.time(),
+            previous_hash=self.last_block.hash,
+        )
+        proof = self._proof_of_work(new_block)
+        if self.add_block(new_block, proof):
+            self.mempool = []  # clear mempool when mined
+            return new_block
+        return None
+
+    def _is_valid_proof(self, block: Block, block_hash: str):
+        return block_hash == block.compute_hash() and block_hash.startswith("0" * self.difficulty)
+
+    def is_chain_valid(self):
+        """Verify links, hashes, and PoW (genesis is exempt from PoW)."""
+        if not self.chain:
+            return False
+        # Check genesis integrity
+        if self.chain[0].hash != self.chain[0].compute_hash():
+            return False
+        # Check every subsequent block
+        for i in range(1, len(self.chain)):
+            b, prev = self.chain[i], self.chain[i-1]
+            if b.previous_hash != prev.hash:
+                return False
+            if b.hash != b.compute_hash():
+                return False
+            if not b.hash.startswith("0" * self.difficulty):
+                return False
+        return True
+
+if __name__ == "__main__":
+    bc = Blockchain(difficulty=4)
+
+    # Add some fake "transactions"
+    bc.add_transaction({"from": "alice", "to": "bob", "amount": 5})
+    bc.add_transaction({"from": "carol", "to": "dave", "amount": 2})
+
+    print("Mining block 1...")
+    b1 = bc.mine()
+    print("Block 1 hash:", b1.hash if b1 else None)
+
+    bc.add_transaction({"from": "bob", "to": "erin", "amount": 1})
+    print("Mining block 2...")
+    b2 = bc.mine()
+    print("Block 2 hash:", b2.hash if b2 else None)
+
+    print("Chain valid?", bc.is_chain_valid())
+
+    # Peek at the chain
+    for blk in bc.chain:
+        print({
+            "index": blk.index,
+            "txs": blk.transactions,
+            "prev": blk.previous_hash[:16] + "...",
+            "hash": blk.hash[:16] + "...",
+            "nonce": blk.nonce
+        })
